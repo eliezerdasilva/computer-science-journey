@@ -1,0 +1,9 @@
+alert tcp any any -> 192.168.0.163 22 (
+    msg:"SSH - Alta frequencia de novas conexoes";
+    flags:S;
+    flow:stateless;
+    detection_filter: track by_src, count 5, seconds 60;
+    classtype:attempted-recon;
+    sid:1000001;
+    rev:1;
+)

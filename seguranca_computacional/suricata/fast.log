@@ -1,0 +1,14 @@
+12/01/2026-11:55:52.784827  [**] [1:1000001:1] SSH Brute Force Attempt [**] [Classification: (null)] [Priority: 3] {TCP} 192.168.0.130:32836 -> 192.168.0.163:22
+12/01/2026-11:56:20.944809  [**] [1:1000001:1] SSH Brute Force Attempt [**] [Classification: (null)] [Priority: 3] {TCP} 192.168.0.130:39590 -> 192.168.0.163:22
+12/01/2026-11:56:56.580300  [**] [1:1000001:1] SSH Brute Force Attempt [**] [Classification: (null)] [Priority: 3] {TCP} 192.168.0.130:58532 -> 192.168.0.163:22
+12/01/2026-11:57:26.380987  [**] [1:1000001:1] SSH Brute Force Attempt [**] [Classification: (null)] [Priority: 3] {TCP} 192.168.0.130:56790 -> 192.168.0.163:22
+12/01/2026-11:58:00.275641  [**] [1:1000001:1] SSH Brute Force Attempt [**] [Classification: (null)] [Priority: 3] {TCP} 192.168.0.130:50120 -> 192.168.0.163:22
+12/01/2026-11:58:30.043020  [**] [1:1000001:1] SSH Brute Force Attempt [**] [Classification: (null)] [Priority: 3] {TCP} 192.168.0.130:58782 -> 192.168.0.163:22
+12/01/2026-11:59:02.327816  [**] [1:1000001:1] SSH Brute Force Attempt [**] [Classification: (null)] [Priority: 3] {TCP} 192.168.0.130:58628 -> 192.168.0.163:22
+12/01/2026-11:59:28.647578  [**] [1:1000001:1] SSH Brute Force Attempt [**] [Classification: (null)] [Priority: 3] {TCP} 192.168.0.130:45266 -> 192.168.0.163:22
+12/01/2026-12:00:02.648740  [**] [1:1000001:1] SSH Brute Force Attempt [**] [Classification: (null)] [Priority: 3] {TCP} 192.168.0.130:44608 -> 192.168.0.163:22
+12/01/2026-12:00:30.701403  [**] [1:1000001:1] SSH Brute Force Attempt [**] [Classification: (null)] [Priority: 3] {TCP} 192.168.0.130:34836 -> 192.168.0.163:22
+12/01/2026-12:01:04.699194  [**] [1:1000001:1] SSH Brute Force Attempt [**] [Classification: (null)] [Priority: 3] {TCP} 192.168.0.130:51850 -> 192.168.0.163:22
+12/01/2026-12:01:29.583250  [**] [1:1000001:1] SSH Brute Force Attempt [**] [Classification: (null)] [Priority: 3] {TCP} 192.168.0.130:44472 -> 192.168.0.163:22
+12/01/2026-12:02:11.258672  [**] [1:1000001:1] SSH Brute Force Attempt [**] [Classification: (null)] [Priority: 3] {TCP} 192.168.0.130:56964 -> 192.168.0.163:22
+12/01/2026-12:02:39.317612  [**] [1:1000001:1] SSH Brute Force Attempt [**] [Classification: (null)] [Priority: 3] {TCP} 192.168.0.130:41564 -> 192.168.0.163:22
