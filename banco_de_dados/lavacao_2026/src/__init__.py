@@ -1,0 +1,1 @@
+"""Pacote principal do sistema Lavação 2026."""
