@@ -1,0 +1,25 @@
+# Byte-compiled / virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# Environment variables & local databases
+.env
+*.db
+*.sqlite
+*.sqlite3
+
+# uv cache / build artifacts
+.uv/
+build/
+dist/
+*.egg-info/
+
+# IDEs / OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
