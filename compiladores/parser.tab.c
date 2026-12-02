@@ -1226,7 +1226,7 @@ yyreduce:
   case 2: /* programa: lista_cmds  */
 #line 46 "parser.y"
                 {
-        raiz = ast_novo(AST_PROGRAMA, (yyvsp[0].node)->u.bloco.n ? (yyvsp[0].node)->u.bloco.n : 1);
+        raiz = ast_novo(AST_PROGRAMA, (yyvsp[0].node)->u.bloco.n ? (yyvsp[0].node)->u.bloco.n : 1); 
         raiz->u.programa.n = (yyvsp[0].node)->u.bloco.n;
         for (int i = 0; i < (yyvsp[0].node)->u.bloco.n; i++)
             raiz->u.programa.itens[i] = (yyvsp[0].node)->u.bloco.itens[i];
