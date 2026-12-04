@@ -1,0 +1,39 @@
+Arquitetura de Von Neumann
+Memória de dados e instruções juntas. Instruções mais complexas CISC. X86
+Gargalo. 
+
+
+Modelo Harvard - IBM 
+Memórias separadas. RISC 
+
+Codigo de operacao Opcodes. 
+
+Arquivo no formato ELF 
+* cabeçalho ELF
+* Tabela de cabecalhos do Programa
+*secao 1...n
+*Tabela de cabecalhos de secoes
+
+
+Todo arquivo é binario e é dados
+
+ASCII
+
+O nasm gera um arquivo objeto no formato elf. 
+ld é o linker, junta um ou mais .o em um unico programa, 
+ele que define o endereço. Produz um ELF do tipo ET_EXEC 
+
+
+Layout da Memoria 
+Trata da hieraquia dos endereços
+
+pilha de execução e pilha de hardware 
+
+Vetor de ambiente
+___________________________
+|Quantidade de argumentos |
+|Vetor de argumentos      |
+|Vetor de ambiente        |
+---------------------------
+
+
