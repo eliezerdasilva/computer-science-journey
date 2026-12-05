@@ -1,31 +1,30 @@
 # Plano de testes
 
-## Testes automatizados das rotinas Assembly
+## Compilação
 
-Executar `make test`. O teste cobre:
+- [ ] `make check-deps` identifica GCC, NASM e GTK 4.
+- [ ] `make` gera `build/sysmonitor` sem warnings inesperados.
+- [ ] `file build/sysmonitor` identifica ELF x86-64.
 
-- conversão decimal com espaços iniciais;
-- conversão decimal com tabulação;
-- conversão decimal de zero;
-- percentual com denominador normal e zero;
-- CPU com deltas 100/25 (75% de atividade);
-- taxa de rede com 1024 bytes em 1000 ms (1 KB/s).
+## Execução e dados
 
-## Testes de integração
+- [ ] Janela abre e atualiza sem bloquear o loop GTK.
+- [ ] CPU: comparar modelo/quantidade com `/proc/cpuinfo`.
+- [ ] CPU: comparar percentual agregado e de cada CPU lógica com amostras de `/proc/stat`.
+- [ ] RAM/SWAP: comparar valores com `/proc/meminfo`.
+- [ ] Uptime: comparar com `/proc/uptime`.
+- [ ] Rede: comparar bytes com `/proc/net/dev` (somatório das interfaces não loopback).
+- [ ] Processos: comparar PIDs e estados com `/proc/[pid]/stat`; validar RSS.
+- [ ] Armazenamento: comparar com `df -B1 /`.
+- [ ] Temperatura: comparar com o arquivo thermal zone quando existir.
+- [ ] Atualização manual e automática funcionam.
+- [ ] Sistema sem thermal zone continua exibindo o restante das métricas.
 
-- Abrir `/proc/meminfo` e validar `MemTotal` maior que zero.
-- Validar `MemAvailable <= MemTotal`.
-- Confirmar que uptime é não negativo.
-- Aguardar duas atualizações e observar CPU diferente de zero quando houver atividade.
-- Confirmar que interfaces de rede são listadas quando presentes.
-- Confirmar que processos são listados sem exigir root.
-- Confirmar que partições são listadas.
-- Verificar comportamento quando sensor térmico não está disponível.
+## Limites e robustez
 
-## Testes manuais de interface
+- [ ] Mais de 128 processos: lista limitada sem sobrescrever memória.
+- [ ] Arquivos de sensores ausentes ou inacessíveis não encerram a aplicação.
+- [ ] Executar sem privilégios de root.
+- [ ] Verificar comportamento em máquina com `/proc` restrito.
 
-- Abrir e fechar a janela normalmente.
-- Verificar atualização a cada segundo.
-- Verificar gráficos de CPU e RAM.
-- Redimensionar a janela e usar rolagem.
-- Testar em sessão Wayland e X11, quando disponíveis.
+> O ambiente de geração deste pacote não possui NASM nem GTK 4; os testes de compilação e execução precisam ser realizados no Debian de desenvolvimento.

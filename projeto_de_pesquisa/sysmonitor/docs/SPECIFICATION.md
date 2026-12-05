@@ -1,38 +1,50 @@
-# Especificação de requisitos
+# Especificação — SysMonitor 2.0
 
 ## Objetivo
 
-Implementar um monitor gráfico de recursos do Linux x86-64, com rotinas de baixo nível e cálculos numéricos em Assembly NASM e interface em C/GTK 4.
+Monitor gráfico para Linux x86-64, com interface em C/GTK 4 e núcleo de coleta e processamento em Assembly NASM.
 
 ## Requisitos funcionais
 
-- RF01: exibir utilização agregada da CPU.
-- RF02: exibir utilização por núcleo lógico.
-- RF03: exibir modelo e quantidade de CPUs lógicas.
-- RF04: exibir RAM total, usada, disponível, livre, buffers e cache.
-- RF05: exibir utilização de SWAP.
-- RF06: listar processos com PID, nome, estado e RSS.
-- RF07: exibir espaço total, usado e disponível dos sistemas de arquivos selecionados.
-- RF08: exibir tráfego RX/TX por interface de rede.
-- RF09: exibir uptime.
-- RF10: exibir temperatura quando o kernel disponibilizar sensor térmico.
-- RF11: atualizar indicadores periodicamente.
-- RF12: apresentar histórico recente de CPU e RAM.
+| ID | Requisito | Estado nesta versão |
+|---|---|---|
+| RF01 | Exibir modelo e processadores lógicos | Implementado |
+| RF02 | Calcular utilização agregada da CPU | Implementado por amostras sucessivas |
+| RF03 | Exibir uso individual por CPU lógica | Implementado |
+| RF04 | Exibir RAM total, disponível e usada | Implementado |
+| RF05 | Exibir SWAP total e livre | Implementado |
+| RF06 | Listar processos com PID, nome, estado e RSS | Implementado |
+| RF07 | Encerrar processo pela interface | Não habilitado; API syscall preparada |
+| RF08 | Exibir capacidade da partição raiz | Implementado |
+| RF09 | Exibir tráfego RX/TX agregado | Implementado; delta por atualização |
+| RF10 | Exibir temperatura do primeiro thermal zone | Implementado quando disponível |
+| RF11 | Exibir uptime | Implementado |
+| RF12 | Atualizar automaticamente e manualmente | Implementado |
+| RF13 | Apresentar falhas/indisponibilidade sem encerrar a interface | Parcial; algumas métricas mantêm último valor se a leitura falhar |
 
 ## Requisitos não funcionais
 
-- RNF01: executar em Linux x86-64.
-- RNF02: utilizar NASM para as rotinas Assembly.
-- RNF03: seguir System V AMD64 ABI na integração C/Assembly.
-- RNF04: não depender de comandos externos como `top`, `free` ou `ip` para coletar métricas.
-- RNF05: não exigir root para as funcionalidades comuns.
-- RNF06: manter separação entre interface, coleta e primitivas de baixo nível.
-- RNF07: tratar arquivos e sensores indisponíveis sem encerrar abruptamente a aplicação.
+- Linux x86-64 e NASM ELF64.
+- Interface GTK 4.
+- Coleta, parsing e cálculos em Assembly.
+- Integração C/Assembly pela System V AMD64 ABI.
+- Acesso somente leitura aos dados do sistema, exceto syscall `kill` que não é acionada pela interface.
+- Buffers de tamanho fixo e limites para arrays de processos/sensores.
 
-## Fora do escopo desta versão
+## Fontes de dados
 
-- Encerrar ou sinalizar processos.
-- Alterar prioridades de processos.
-- Overclock, controle de ventoinhas ou alteração de parâmetros de hardware.
-- Persistência histórica em banco de dados.
-- Monitoramento remoto.
+- `/proc/cpuinfo`, `/proc/stat`
+- `/proc/meminfo`, `/proc/uptime`
+- `/proc/net/dev`, `/proc/[pid]/stat`
+- `/sys/class/thermal/thermal_zone0/temp`
+- syscall `statfs("/")`
+
+## Fórmulas
+
+Memória usada = MemTotal − MemAvailable.
+
+Uso agregado de CPU = (delta_total − delta_idle) × 100 / delta_total.
+
+Armazenamento usado = total_bytes − available_bytes.
+
+Os deltas de rede são diferenças entre duas leituras sucessivas; como a atualização visual é periódica, o resultado é uma aproximação por intervalo e não uma taxa com relógio monotônico calibrado.

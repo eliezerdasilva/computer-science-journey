@@ -1,118 +1,51 @@
 # SysMonitor 2.0
 
-**Monitor de recursos Linux com núcleo em Assembly x86-64 (NASM) e interface gráfica em C/GTK 4.**
+Monitor gráfico de recursos para Linux x86-64. A interface é escrita em C com GTK 4; a coleta, leitura de pseudoarquivos, parsing e cálculos são implementados em Assembly NASM.
 
-O SysMonitor coleta métricas do Linux, calcula indicadores e apresenta um painel atualizado periodicamente. O projeto foi organizado para fins acadêmicos, com separação entre a camada de baixo nível (Assembly) e a interface gráfica (C/GTK).
+## Funcionalidades implementadas nesta versão
 
-## Funcionalidades
-
-- CPU: utilização agregada e por núcleo lógico, modelo e quantidade de CPUs lógicas.
-- Memória: RAM total, usada, disponível, livre, buffers, cache e SWAP.
-- Processos: PID, nome, estado e memória residente (até 128 entradas por atualização).
-- Armazenamento: sistemas de arquivos montados em dispositivos `/dev`, espaço total/usado/disponível.
-- Rede: bytes recebidos/enviados e taxas aproximadas em KB/s por interface (loopback omitida).
-- Uptime: dias, horas, minutos e segundos.
-- Temperatura: primeiro sensor disponível em `/sys/class/thermal`, quando exposto pelo kernel.
-- Gráficos de histórico recente para CPU e RAM.
+- CPU: modelo, quantidade de processadores lógicos, utilização agregada e percentual individual por CPU lógica calculados por deltas de `/proc/stat` entre atualizações.
+- RAM e SWAP: total, disponível/livre e memória utilizada via `/proc/meminfo`.
+- Processos: enumeração de `/proc`, PID, nome, estado e RSS em KiB. A interface é somente leitura nesta versão; a syscall `kill` está encapsulada para uma futura ação explícita de gerenciamento.
+- Armazenamento: capacidade total, usada e disponível da partição raiz via syscall `statfs`.
+- Rede: bytes recebidos/transmitidos agregados via `/proc/net/dev`; o delta exibido é por amostra de atualização (aproximadamente 1 s), não uma taxa calibrada em tempo real.
+- Temperatura: leitura de `/sys/class/thermal/thermal_zone0/temp`, quando o kernel disponibiliza esse sensor.
+- Uptime: dias, horas, minutos e segundos via `/proc/uptime`.
+- Atualização periódica e botão de atualização manual.
 
 ## Arquitetura
 
-- `src/asm/syscalls.asm`: leitura de arquivos com `openat`, `read` e `close` via syscalls Linux x86-64.
-- `src/asm/metrics.asm`: conversão decimal, percentuais, cálculo de uso de CPU e taxas de rede.
-- `src/c/collector.c`: coordena a coleta e transforma os dados do sistema em uma estrutura `SmSnapshot`. Usa os helpers Assembly para leitura e operações numéricas; usa APIs POSIX/Linux para enumerar diretórios de processos, consultar `statvfs`, `uname` e localizar sensores.
-- `src/c/main.c`: interface GTK 4, gráficos, tabelas e atualização periódica.
-- `include/sysmonitor.h`: contrato de dados e API C/Assembly.
+- `src/c/`: janela GTK 4, widgets, atualização e apresentação.
+- `src/assembly/core/`: wrappers de syscalls e rotinas reutilizáveis de leitura/parsing.
+- `src/assembly/modules/`: CPU, memória, uptime, rede, processos, armazenamento e sensores.
+- `src/include/sysmonitor.h`: estruturas e funções da API C/Assembly.
+- `legacy/cli-v1/`: fontes da versão de terminal original, preservadas para consulta.
+- `docs/`: arquitetura, API, especificação, metodologia acadêmica e plano de testes.
 
-> Transparência acadêmica: o núcleo de baixo nível e os cálculos numéricos centrais estão em Assembly. A camada C faz a orquestração da coleta e a interface GTK; para processos, armazenamento e metadados do host utiliza APIs POSIX/Linux (`opendir`, `statvfs`, `uname`, `glob`). Portanto, esta versão é um sistema híbrido C/Assembly, não uma aplicação inteiramente escrita em Assembly.
-
-## Requisitos
-
-- Linux x86-64 (Debian 12/13 ou distribuição equivalente).
-- NASM.
-- GCC ou Clang.
-- GNU binutils / linker.
-- GTK 4 e `pkg-config`.
-- `make`.
-
-No Debian/Ubuntu:
+## Dependências (Debian 13)
 
 ```bash
 sudo apt update
-sudo apt install build-essential nasm binutils make pkg-config libgtk-4-dev gdb
+sudo apt install build-essential nasm pkg-config libgtk-4-dev
 ```
 
-## Compilar e executar
+## Compilação e execução
 
-Na raiz do repositório:
+Na raiz do projeto:
 
 ```bash
-make clean
+make check-deps
 make
 ./build/sysmonitor
 ```
 
-Ou:
-
-```bash
-make run
-```
-
-Testar os helpers Assembly:
-
-```bash
-make test
-```
-
-Depurar:
-
-```bash
-gdb ./build/sysmonitor
-```
-
-Inspecionar chamadas de sistema:
-
-```bash
-strace -f -e trace=openat,read,close ./build/sysmonitor
-```
+O `Makefile` foi simplificado para compilar objetos NASM e C e linkar pelo GCC com as bibliotecas GTK 4 detectadas pelo `pkg-config`. `make clean` remove somente `build/`.
 
 ## Limitações conhecidas
 
-- O percentual por núcleo começa em zero e passa a ter valor após a segunda amostra.
-- A lista de processos é limitada a 128 entradas por atualização e mostra RSS, não memória virtual.
-- A taxa de rede depende de duas amostras; interfaces que aparecem/desaparecem podem ficar sem taxa na primeira leitura.
-- O armazenamento considera dispositivos cujo caminho começa com `/dev/`; pseudo-filesystems e volumes não convencionais podem não aparecer.
-- A temperatura depende dos sensores e drivers expostos em `/sys/class/thermal`.
-- A coleta é executada em uma `GTask` de trabalho; a atualização dos widgets permanece na thread principal do GTK. Isso evita bloquear o ciclo de eventos durante a leitura das métricas.
-- Os valores de CPU são estimativas calculadas a partir dos contadores cumulativos de `/proc/stat`.
-
-## Estrutura
-
-```text
-sysmonitor-v2/
-├── Makefile
-├── README.md
-├── LICENSE
-├── include/sysmonitor.h
-├── src/
-│   ├── asm/
-│   │   ├── syscalls.asm
-│   │   └── metrics.asm
-│   └── c/
-│       ├── collector.c
-│       └── main.c
-├── docs/
-└── tests/
-```
-
-## Convenção de chamada
-
-A integração segue a System V AMD64 ABI:
-
-- argumentos inteiros/p ponteiros: `RDI`, `RSI`, `RDX`, `RCX`, `R8`, `R9`;
-- retorno inteiro: `RAX`;
-- retorno `double`: `XMM0`;
-- registradores callee-saved: `RBX`, `RBP`, `R12`–`R15` devem ser preservados pelas funções Assembly que os utilizarem.
-
-## Licença
-
-MIT. Consulte `LICENSE`.
+- O detalhamento individual segue as linhas `cpuN` de `/proc/stat` (CPUs lógicas, não necessariamente núcleos físicos).
+- O sensor térmico inicial consulta apenas `thermal_zone0`; nomes e disponibilidade variam conforme hardware e drivers.
+- O armazenamento apresenta a partição raiz `/`, não uma lista completa de todos os pontos de montagem.
+- O tráfego de rede é agregado entre interfaces e a diferença entre amostras é mostrada como delta por intervalo aproximado de atualização.
+- O gerenciamento de processos é de monitoramento/listagem. Encerrar processos pela interface não foi habilitado para evitar uma ação destrutiva acidental.
+- A compilação e execução devem ser validadas em uma máquina Debian/Linux x86-64 com NASM e GTK 4 instalados. O ambiente usado para preparar este pacote não possui NASM nem GTK 4, portanto não foi possível afirmar que o build foi validado aqui.

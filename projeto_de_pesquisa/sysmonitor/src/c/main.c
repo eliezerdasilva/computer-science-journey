@@ -1,189 +1,165 @@
-#include "sysmonitor.h"
 #include <gtk/gtk.h>
-#include <math.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include "sysmonitor.h"
 
-typedef struct {
-    GtkWidget *window, *cpu_value, *cpu_detail, *mem_value, *mem_detail;
-    GtkWidget *swap_value, *swap_detail, *uptime_value, *host_value, *network_value, *temperature_value;
-    GtkWidget *process_list, *storage_list;
-    GtkWidget *cpu_chart, *memory_chart;
-    SmSnapshot current, previous;
-    gboolean have_previous;
-    gboolean collecting;
-    double cpu_history[120], mem_history[120];
-    unsigned history_pos, history_count;
-    gint64 last_update_us;
-} AppState;
+static SmCpuInfo cpu_data;
+static SmMemoryInfo mem_data;
+static SmUptimeInfo uptime_data;
+static SmNetworkInfo net_data;
+static SmLists lists;
+static GtkWidget *cpu_label, *mem_label, *uptime_label, *network_label;
+static GtkWidget *process_view, *sensor_label, *storage_label, *status_label;
+static GtkWidget *window;
 
-static void add_css(void) {
-    GtkCssProvider *p=gtk_css_provider_new();
-    gtk_css_provider_load_from_data(p,
-        "window { background: #10151f; color: #e6edf7; }"
-        ".title { font-size: 23px; font-weight: 700; color: #f4f7fb; }"
-        ".muted { color: #9aa8bd; }"
-        ".card { background: #192333; border: 1px solid #2a3a50; border-radius: 12px; padding: 14px; }"
-        ".metric { font-size: 27px; font-weight: 700; color: #75b7ff; }"
-        ".section { font-size: 15px; font-weight: 700; color: #dce8f8; }"
-        "progressbar trough { background: #273449; border-radius: 8px; min-height: 8px; }"
-        "progressbar progress { background: #55a7f5; border-radius: 8px; }"
-        "list { background: transparent; } row { background: transparent; color: #dce8f8; }",
-        -1);
-    gtk_style_context_add_provider_for_display(gdk_display_get_default(),GTK_STYLE_PROVIDER(p),GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-    g_object_unref(p);
+static char *format_bytes(uint64_t bytes) {
+    const char *units[] = {"B", "KiB", "MiB", "GiB", "TiB"};
+    double value = (double)bytes;
+    unsigned i = 0;
+    while (value >= 1024.0 && i < 4) { value /= 1024.0; i++; }
+    return g_strdup_printf("%.1f %s", value, units[i]);
 }
-static GtkWidget *label(const char *s,const char *cls) {
-    GtkWidget *w=gtk_label_new(s); gtk_label_set_xalign(GTK_LABEL(w),0);
-    if(cls) gtk_widget_add_css_class(w,cls); return w;
-}
-static GtkWidget *card(const char *title,GtkWidget **value,GtkWidget **detail) {
-    GtkWidget *box=gtk_box_new(GTK_ORIENTATION_VERTICAL,7); gtk_widget_add_css_class(box,"card");
-    gtk_box_append(GTK_BOX(box),label(title,"muted"));
-    *value=label("—","metric"); gtk_box_append(GTK_BOX(box),*value);
-    *detail=label("Aguardando dados","muted"); gtk_box_append(GTK_BOX(box),*detail);
-    return box;
-}
-static void draw_chart(GtkDrawingArea *area,cairo_t *cr,int width,int height,gpointer data) {
-    AppState *a=data; gboolean cpu=(area==GTK_DRAWING_AREA(a->cpu_chart));
-    double *values=cpu?a->cpu_history:a->mem_history;
-    cairo_set_source_rgb(cr,0.10,0.14,0.20); cairo_paint(cr);
-    cairo_set_line_width(cr,1); cairo_set_source_rgba(cr,0.65,0.75,0.88,0.16);
-    for(int i=1;i<4;i++){double y=height*i/4.0;cairo_move_to(cr,0,y);cairo_line_to(cr,width,y);} cairo_stroke(cr);
-    if(a->history_count<2) return;
-    cairo_set_line_width(cr,2.2); cairo_set_source_rgb(cr,cpu?0.30:0.20,cpu?0.68:0.78,cpu?0.98:0.48);
-    for(unsigned i=0;i<a->history_count;i++){
-        unsigned idx=(a->history_pos+120-a->history_count+i)%120;
-        double x=(double)i/(a->history_count-1)*width;
-        double y=height-(values[idx]/100.0)*height;
-        if(i==0)cairo_move_to(cr,x,y);else cairo_line_to(cr,x,y);
-    }
-    cairo_stroke(cr);
-}
-static void refresh_processes(AppState *a) {
-    GtkWidget *child; while((child=gtk_widget_get_first_child(a->process_list))) gtk_list_box_remove(GTK_LIST_BOX(a->process_list),child);
-    for(size_t i=0;i<a->current.process_count;i++){
-        SmProcess *p=&a->current.processes[i]; char text[256];
-        snprintf(text,sizeof(text),"%-7d  %-24.24s  Estado: %c    RAM: %llu MB",p->pid,p->name,p->state?p->state:'?',(unsigned long long)(p->vm_rss_kb/1024));
-        gtk_list_box_append(GTK_LIST_BOX(a->process_list),label(text,NULL));
+
+static void refresh_processes(void) {
+    GtkTextBuffer *buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(process_view));
+    GtkTextIter end;
+    gtk_text_buffer_set_text(buffer, "PID       ESTADO  RSS       NOME\n", -1);
+    gtk_text_buffer_get_end_iter(buffer, &end);
+    for (uint32_t i = 0; i < lists.process_count && i < SM_MAX_PROCESSES; i++) {
+        SmProcess *p = &lists.processes[i];
+        char *line = g_strdup_printf("%-9u %-7c %-9" G_GUINT64_FORMAT " %s\n", p->pid, p->state, p->rss_kb, p->name);
+        gtk_text_buffer_insert(buffer, &end, line, -1);
+        g_free(line);
     }
 }
-static void refresh_storage(AppState *a) {
-    GtkWidget *child; while((child=gtk_widget_get_first_child(a->storage_list))) gtk_list_box_remove(GTK_LIST_BOX(a->storage_list),child);
-    for(size_t i=0;i<a->current.storage_count;i++){
-        SmStorage *s=&a->current.storage[i]; char text[384];
-        snprintf(text,sizeof(text),"%s  —  %.1f / %.1f GB (%.0f%%)",s->mountpoint,s->used_bytes/1073741824.0,s->total_bytes/1073741824.0,s->used_percent);
-        gtk_list_box_append(GTK_LIST_BOX(a->storage_list),label(text,NULL));
+
+static gboolean refresh_data(gpointer unused) {
+    (void)unused;
+    int cpu_rc = sm_read_cpu(&cpu_data);
+    int mem_rc = sm_read_memory(&mem_data);
+    int up_rc = sm_read_uptime(&uptime_data);
+    int net_rc = sm_read_network(&net_data);
+    sm_read_processes(&lists);
+    sm_read_storage(&lists);
+    sm_read_sensors(&lists);
+
+    if (cpu_rc == 0) {
+        GString *cpu_text = g_string_new(NULL);
+        g_string_append_printf(cpu_text,
+            "Modelo: %s\nProcessadores lógicos: %" G_GUINT64_FORMAT "\nUso agregado: %" G_GUINT64_FORMAT "%%",
+            cpu_data.model[0] ? cpu_data.model : "Não identificado", cpu_data.logical_count, cpu_data.usage_percent);
+        for (uint64_t i = 0; i < cpu_data.core_count && i < SM_MAX_CORES; i++) {
+            g_string_append_printf(cpu_text, "\nCPU%-2" G_GUINT64_FORMAT ": %" G_GUINT64_FORMAT "%%", i, cpu_data.core_usage[i]);
+        }
+        gtk_label_set_text(GTK_LABEL(cpu_label), cpu_text->str);
+        g_string_free(cpu_text, TRUE);
     }
-}
-typedef struct {
-    SmSnapshot previous;
-    gboolean have_previous;
-    uint64_t elapsed_ms;
-} CollectRequest;
-
-static void collect_worker(GTask *task, gpointer source_object, gpointer task_data, GCancellable *cancellable) {
-    (void)source_object; (void)cancellable;
-    CollectRequest *request=task_data;
-    SmSnapshot *snapshot=g_new0(SmSnapshot,1);
-    int rc=sm_collect_snapshot(snapshot,request->have_previous?&request->previous:NULL,request->elapsed_ms);
-    if(rc!=0) {
-        g_free(snapshot);
-        g_task_return_new_error(task,G_IO_ERROR,G_IO_ERROR_FAILED,"Falha ao coletar métricas do sistema (%d)",rc);
-        return;
+    if (mem_rc == 0) {
+        char *total = format_bytes(mem_data.total_kb * 1024), *used = format_bytes(mem_data.used_kb * 1024);
+        char *avail = format_bytes(mem_data.available_kb * 1024);
+        char *swap = format_bytes(mem_data.swap_total_kb * 1024), *swapfree = format_bytes(mem_data.swap_free_kb * 1024);
+        char *s = g_strdup_printf("RAM total: %s\nRAM em uso: %s\nRAM disponível: %s\nSWAP total: %s\nSWAP livre: %s",
+                                  total, used, avail, swap, swapfree);
+        gtk_label_set_text(GTK_LABEL(mem_label), s);
+        g_free(total); g_free(used); g_free(avail); g_free(swap); g_free(swapfree); g_free(s);
     }
-    g_task_return_pointer(task,snapshot,g_free);
-}
-
-static void apply_snapshot(AppState *a, const SmSnapshot *snapshot) {
-    a->current=*snapshot;
-    char text[256];
-    snprintf(text,sizeof(text),"%.0f%%",snapshot->cpu.usage_percent); gtk_label_set_text(GTK_LABEL(a->cpu_value),text);
-    GString *cpuinfo=g_string_new(NULL);
-    g_string_append_printf(cpuinfo,"%u CPUs lógicas • %s • ",snapshot->cpu.logical_cpus,snapshot->cpu.model[0]?snapshot->cpu.model:"Modelo indisponível");
-    for(unsigned i=0;i<snapshot->cpu.core_count && i<8;i++) g_string_append_printf(cpuinfo,"CPU%u %.0f%%  ",i,snapshot->cpu.core_percent[i]);
-    gtk_label_set_text(GTK_LABEL(a->cpu_detail),cpuinfo->str); g_string_free(cpuinfo,TRUE);
-    snprintf(text,sizeof(text),"%.1f%%",snapshot->memory.used_percent); gtk_label_set_text(GTK_LABEL(a->mem_value),text);
-    snprintf(text,sizeof(text),"%.2f / %.2f GB usados  •  disponível %.2f GB",snapshot->memory.used_kb/1048576.0,snapshot->memory.total_kb/1048576.0,snapshot->memory.available_kb/1048576.0); gtk_label_set_text(GTK_LABEL(a->mem_detail),text);
-    uint64_t swap_used=snapshot->memory.swap_total_kb >= snapshot->memory.swap_free_kb ? snapshot->memory.swap_total_kb-snapshot->memory.swap_free_kb : 0;
-    snprintf(text,sizeof(text),"%.1f%%  •  %.2f / %.2f GB",snapshot->memory.swap_used_percent,swap_used/1048576.0,snapshot->memory.swap_total_kb/1048576.0); gtk_label_set_text(GTK_LABEL(a->swap_value),text);
-    gtk_label_set_text(GTK_LABEL(a->swap_detail),"Memória de troca utilizada");
-    snprintf(text,sizeof(text),"%u dias, %02u:%02u:%02u",snapshot->uptime.days,snapshot->uptime.hours,snapshot->uptime.minutes,snapshot->uptime.secs); gtk_label_set_text(GTK_LABEL(a->uptime_value),text);
-    snprintf(text,sizeof(text),"%s  •  %s",snapshot->hostname,snapshot->kernel); gtk_label_set_text(GTK_LABEL(a->host_value),text);
-    if(snapshot->temperature_available) snprintf(text,sizeof(text),"Temperatura: %.1f °C",snapshot->temperature_c); else snprintf(text,sizeof(text),"Temperatura: sensor não disponível");
-    gtk_label_set_text(GTK_LABEL(a->temperature_value),text);
-    GString *net=g_string_new(NULL);
-    for(size_t i=0;i<snapshot->network_count;i++) g_string_append_printf(net,"%s: ↓ %.1f KB/s  ↑ %.1f KB/s    ",snapshot->network[i].name,snapshot->network[i].rx_kbps,snapshot->network[i].tx_kbps);
-    gtk_label_set_text(GTK_LABEL(a->network_value),net->len?net->str:"Nenhuma interface de rede encontrada"); g_string_free(net,TRUE);
-    a->cpu_history[a->history_pos]=snapshot->cpu.usage_percent;
-    a->mem_history[a->history_pos]=snapshot->memory.used_percent;
-    a->history_pos=(a->history_pos+1)%120; if(a->history_count<120)a->history_count++;
-    gtk_widget_queue_draw(a->cpu_chart); gtk_widget_queue_draw(a->memory_chart);
-    refresh_processes(a); refresh_storage(a);
-    a->previous=*snapshot; a->have_previous=TRUE;
-}
-
-static void collect_done(GObject *source, GAsyncResult *result, gpointer user_data) {
-    (void)source;
-    AppState *a=user_data;
-    a->collecting=FALSE;
-    GError *error=NULL;
-    SmSnapshot *snapshot=g_task_propagate_pointer(G_TASK(result),&error);
-    if(snapshot) { apply_snapshot(a,snapshot); g_free(snapshot); }
-    else if(error) { g_warning("SysMonitor: %s",error->message); g_error_free(error); }
-}
-
-static gboolean update_ui(gpointer data) {
-    AppState *a=data;
-    if(a->collecting) return G_SOURCE_CONTINUE;
-    gint64 now=g_get_monotonic_time();
-    uint64_t elapsed=a->last_update_us?(uint64_t)((now-a->last_update_us)/1000):1000;
-    if(elapsed==0) elapsed=1000;
-    CollectRequest *request=g_new0(CollectRequest,1);
-    request->have_previous=a->have_previous;
-    if(a->have_previous) request->previous=a->previous;
-    request->elapsed_ms=elapsed;
-    a->last_update_us=now;
-    a->collecting=TRUE;
-    GTask *task=g_task_new(NULL,NULL,collect_done,a);
-    g_task_set_task_data(task,request,g_free);
-    g_task_run_in_thread(task,collect_worker);
-    g_object_unref(task);
+    if (up_rc == 0) {
+        uint64_t t = uptime_data.uptime_seconds;
+        char *s = g_strdup_printf("%" G_GUINT64_FORMAT " dias, %" G_GUINT64_FORMAT " horas, %" G_GUINT64_FORMAT " minutos, %" G_GUINT64_FORMAT " segundos",
+            t / 86400, (t % 86400) / 3600, (t % 3600) / 60, t % 60);
+        gtk_label_set_text(GTK_LABEL(uptime_label), s); g_free(s);
+    }
+    if (net_rc == 0) {
+        char *rx = format_bytes(net_data.rx_bytes), *tx = format_bytes(net_data.tx_bytes);
+        char *rxs = format_bytes(net_data.rx_delta_bytes), *txs = format_bytes(net_data.tx_delta_bytes);
+        char *s = g_strdup_printf("Recebido: %s (delta/amostra: %s)\nTransmitido: %s (delta/amostra: %s)", rx, rxs, tx, txs);
+        gtk_label_set_text(GTK_LABEL(network_label), s);
+        g_free(rx); g_free(tx); g_free(rxs); g_free(txs); g_free(s);
+    }
+    refresh_processes();
+    if (lists.sensor_count) {
+        SmSensor *sensor = &lists.sensors[0];
+        char *sensor_text = g_strdup_printf("%s: %.1f °C", sensor->label, sensor->milli_celsius / 1000.0);
+        gtk_label_set_text(GTK_LABEL(sensor_label), sensor_text);
+        g_free(sensor_text);
+    } else gtk_label_set_text(GTK_LABEL(sensor_label), "Sensores térmicos não disponíveis neste equipamento.");
+    if (lists.storage_count) {
+        SmStorageInfo *st = &lists.storage[0];
+        char *total = format_bytes(st->total_bytes), *used = format_bytes(st->used_bytes), *avail = format_bytes(st->available_bytes);
+        char *s = g_strdup_printf("Partição raiz (/): %s total | %s usado | %s disponível", total, used, avail);
+        gtk_label_set_text(GTK_LABEL(storage_label), s);
+        g_free(total); g_free(used); g_free(avail); g_free(s);
+    }
+    gtk_label_set_text(GTK_LABEL(status_label), "Atualização automática a cada 1 segundo. Alguns sensores dependem do suporte do kernel/hardware.");
     return G_SOURCE_CONTINUE;
 }
-static GtkWidget *section(const char *title) {
-    GtkWidget *l=label(title,"section"); gtk_widget_set_margin_top(l,8); return l;
+
+static void on_refresh(GtkButton *button, gpointer data) { (void)button; (void)data; refresh_data(NULL); }
+static void on_close(GtkButton *button, gpointer data) { (void)button; (void)data; gtk_window_close(GTK_WINDOW(window)); }
+
+static GtkWidget *section(const char *title, GtkWidget *content) {
+    GtkWidget *frame = gtk_frame_new(title);
+    gtk_frame_set_child(GTK_FRAME(frame), content);
+    gtk_widget_set_margin_top(frame, 6); gtk_widget_set_margin_bottom(frame, 6);
+    return frame;
 }
-static GtkWidget *chart_card(const char *title,GtkWidget **area,AppState *a,gboolean cpu) {
-    GtkWidget *box=gtk_box_new(GTK_ORIENTATION_VERTICAL,8); gtk_widget_add_css_class(box,"card");
-    gtk_box_append(GTK_BOX(box),label(title,"section"));
-    *area=gtk_drawing_area_new(); gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(*area),125); gtk_widget_set_hexpand(*area,TRUE);
-    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(*area),draw_chart,a,NULL); gtk_box_append(GTK_BOX(box),*area);
-    return box;
+
+static void activate(GtkApplication *app, gpointer user_data) {
+    (void)user_data;
+    window = gtk_application_window_new(app);
+    gtk_window_set_title(GTK_WINDOW(window), "SysMonitor — Monitor do sistema Linux");
+    gtk_window_set_default_size(GTK_WINDOW(window), 980, 720);
+    GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    gtk_widget_set_margin_start(root, 16); gtk_widget_set_margin_end(root, 16);
+    gtk_widget_set_margin_top(root, 16); gtk_widget_set_margin_bottom(root, 12);
+    gtk_window_set_child(GTK_WINDOW(window), root);
+    GtkWidget *heading = gtk_label_new(NULL);
+    gtk_label_set_markup(GTK_LABEL(heading), "<span size='xx-large' weight='bold'>SYSMONITOR</span>  <span alpha='70%'>Linux x86-64 • NASM + GTK 4</span>");
+    gtk_box_append(GTK_BOX(root), heading);
+    GtkWidget *grid = gtk_grid_new();
+    gtk_grid_set_row_spacing(GTK_GRID(grid), 8); gtk_grid_set_column_spacing(GTK_GRID(grid), 8);
+    gtk_widget_set_vexpand(grid, TRUE);
+    cpu_label = gtk_label_new("Coletando dados..."); gtk_label_set_xalign(GTK_LABEL(cpu_label), 0);
+    mem_label = gtk_label_new("Coletando dados..."); gtk_label_set_xalign(GTK_LABEL(mem_label), 0);
+    uptime_label = gtk_label_new("Coletando dados..."); gtk_label_set_xalign(GTK_LABEL(uptime_label), 0);
+    network_label = gtk_label_new("Coletando dados..."); gtk_label_set_xalign(GTK_LABEL(network_label), 0);
+    sensor_label = gtk_label_new("Consultando sensores..."); gtk_label_set_xalign(GTK_LABEL(sensor_label), 0);
+    storage_label = gtk_label_new("Consultando armazenamento..."); gtk_label_set_xalign(GTK_LABEL(storage_label), 0);
+    gtk_grid_attach(GTK_GRID(grid), section("CPU", cpu_label), 0, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), section("Memória RAM e SWAP", mem_label), 1, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), section("Tempo de atividade", uptime_label), 0, 1, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), section("Rede", network_label), 1, 1, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), section("Armazenamento", storage_label), 0, 2, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), section("Temperatura", sensor_label), 1, 2, 1, 1);
+    gtk_box_append(GTK_BOX(root), grid);
+    process_view = gtk_text_view_new();
+    gtk_text_view_set_editable(GTK_TEXT_VIEW(process_view), FALSE);
+    gtk_text_view_set_monospace(GTK_TEXT_VIEW(process_view), TRUE);
+    gtk_widget_set_size_request(process_view, -1, 300);   // altura mínima do texto
+GtkWidget *scroll = gtk_scrolled_window_new();
+gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), process_view);
+gtk_widget_set_vexpand(scroll, TRUE);                 // ocupa o espaço restante da janela
+gtk_widget_set_size_request(scroll, -1, 420);         // altura mínima da área com scroll
+gtk_box_append(GTK_BOX(root), section("Processos (PID, estado, RSS e nome)", scroll));
+    GtkWidget *actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *refresh = gtk_button_new_with_label("Atualizar agora");
+    GtkWidget *close = gtk_button_new_with_label("Fechar");
+    g_signal_connect(refresh, "clicked", G_CALLBACK(on_refresh), NULL);
+    g_signal_connect(close, "clicked", G_CALLBACK(on_close), NULL);
+    gtk_box_append(GTK_BOX(actions), refresh); gtk_box_append(GTK_BOX(actions), close);
+    gtk_box_append(GTK_BOX(root), actions);
+    status_label = gtk_label_new(""); gtk_label_set_xalign(GTK_LABEL(status_label), 0);
+    gtk_box_append(GTK_BOX(root), status_label);
+    refresh_data(NULL);
+    g_timeout_add_seconds(1, refresh_data, NULL);
+    gtk_window_present(GTK_WINDOW(window));
 }
-static void activate(GtkApplication *app,gpointer data) {
-    AppState *a=data; add_css();
-    a->window=gtk_application_window_new(app); gtk_window_set_title(GTK_WINDOW(a->window),"SysMonitor — Linux System Monitor"); gtk_window_set_default_size(GTK_WINDOW(a->window),1120,780);
-    GtkWidget *scroll=gtk_scrolled_window_new(); gtk_window_set_child(GTK_WINDOW(a->window),scroll);
-    GtkWidget *root=gtk_box_new(GTK_ORIENTATION_VERTICAL,14); gtk_widget_set_margin_top(root,20);gtk_widget_set_margin_bottom(root,20);gtk_widget_set_margin_start(root,22);gtk_widget_set_margin_end(root,22);gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll),root);
-    GtkWidget *header=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,8); gtk_box_append(GTK_BOX(header),label("SysMonitor","title"));
-    GtkWidget *subtitle=label("Monitor de recursos Linux • NASM x86-64 + C / GTK 4","muted"); gtk_widget_set_valign(subtitle,GTK_ALIGN_END);gtk_box_append(GTK_BOX(header),subtitle);gtk_box_append(GTK_BOX(root),header);
-    GtkWidget *grid=gtk_grid_new();gtk_grid_set_row_spacing(GTK_GRID(grid),12);gtk_grid_set_column_spacing(GTK_GRID(grid),12);gtk_widget_set_hexpand(grid,TRUE);
-    GtkWidget *c1=card("CPU",&a->cpu_value,&a->cpu_detail);GtkWidget *c2=card("MEMÓRIA RAM",&a->mem_value,&a->mem_detail);GtkWidget *c3=card("SWAP",&a->swap_value,&a->swap_detail);
-    gtk_grid_attach(GTK_GRID(grid),c1,0,0,1,1);gtk_grid_attach(GTK_GRID(grid),c2,1,0,1,1);gtk_grid_attach(GTK_GRID(grid),c3,2,0,1,1);gtk_box_append(GTK_BOX(root),grid);
-    GtkWidget *meta=gtk_box_new(GTK_ORIENTATION_VERTICAL,4);gtk_widget_add_css_class(meta,"card");gtk_box_append(GTK_BOX(meta),label("SISTEMA","section"));a->uptime_value=label("Uptime: —",NULL);a->host_value=label("Host: —","muted");a->temperature_value=label("Temperatura: —","muted");gtk_box_append(GTK_BOX(meta),a->uptime_value);gtk_box_append(GTK_BOX(meta),a->host_value);gtk_box_append(GTK_BOX(meta),a->temperature_value);gtk_box_append(GTK_BOX(root),meta);
-    GtkWidget *charts=gtk_grid_new();gtk_grid_set_column_spacing(GTK_GRID(charts),12);gtk_widget_set_hexpand(charts,TRUE);
-    gtk_grid_attach(GTK_GRID(charts),chart_card("CPU — histórico recente",&a->cpu_chart,a,TRUE),0,0,1,1);
-    gtk_grid_attach(GTK_GRID(charts),chart_card("RAM — histórico recente",&a->memory_chart,a,FALSE),1,0,1,1);gtk_box_append(GTK_BOX(root),charts);
-    GtkWidget *net=gtk_box_new(GTK_ORIENTATION_VERTICAL,8);gtk_widget_add_css_class(net,"card");gtk_box_append(GTK_BOX(net),label("REDE","section"));a->network_value=label("Aguardando interfaces...","muted");gtk_box_append(GTK_BOX(net),a->network_value);gtk_box_append(GTK_BOX(root),net);
-    GtkWidget *proc=gtk_box_new(GTK_ORIENTATION_VERTICAL,8);gtk_widget_add_css_class(proc,"card");gtk_box_append(GTK_BOX(proc),section("PROCESSOS (até 128 entradas)"));
-    GtkWidget *ph=label("PID       NOME                     ESTADO       MEMÓRIA RESIDENTE","muted");gtk_box_append(GTK_BOX(proc),ph);
-    GtkWidget *ps=gtk_scrolled_window_new();gtk_widget_set_size_request(ps,-1,190);a->process_list=gtk_list_box_new();gtk_list_box_set_selection_mode(GTK_LIST_BOX(a->process_list),GTK_SELECTION_NONE);gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(ps),a->process_list);gtk_box_append(GTK_BOX(proc),ps);gtk_box_append(GTK_BOX(root),proc);
-    GtkWidget *disk=gtk_box_new(GTK_ORIENTATION_VERTICAL,8);gtk_widget_add_css_class(disk,"card");gtk_box_append(GTK_BOX(disk),section("ARMAZENAMENTO"));a->storage_list=gtk_list_box_new();gtk_list_box_set_selection_mode(GTK_LIST_BOX(a->storage_list),GTK_SELECTION_NONE);gtk_box_append(GTK_BOX(disk),a->storage_list);gtk_box_append(GTK_BOX(root),disk);
-    gtk_window_present(GTK_WINDOW(a->window)); update_ui(a); g_timeout_add(1000,update_ui,a);
-}
-int main(int argc,char **argv) {
-    AppState state={0}; GtkApplication *app=gtk_application_new("br.edu.sysmonitor.app",G_APPLICATION_DEFAULT_FLAGS);
-    g_signal_connect(app,"activate",G_CALLBACK(activate),&state);
-    int status=g_application_run(G_APPLICATION(app),argc,argv);g_object_unref(app);return status;
+
+int main(int argc, char **argv) {
+    GtkApplication *app = gtk_application_new("br.edu.sysmonitor", G_APPLICATION_DEFAULT_FLAGS);
+    g_signal_connect(app, "activate", G_CALLBACK(activate), NULL);
+    int status = g_application_run(G_APPLICATION(app), argc, argv);
+    g_object_unref(app);
+    return status;
 }

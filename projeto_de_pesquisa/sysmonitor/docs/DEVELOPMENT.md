@@ -1,20 +1,25 @@
-# Guia de desenvolvimento
+# Desenvolvimento
 
-## Ambiente Debian
+## Ambiente
+
+Debian 13 / Linux x86-64, GCC, NASM, Make, pkg-config e GTK 4 (`libgtk-4-dev`).
+
+## Dependências
 
 ```bash
 sudo apt update
-sudo apt install build-essential nasm binutils make pkg-config libgtk-4-dev gdb strace
+sudo apt install build-essential nasm pkg-config libgtk-4-dev
 ```
 
-## Compilação
+## Build seguro
+
+Antes de compilar, revise o `Makefile`. Nesta versão ele executa apenas `mkdir`, NASM, GCC, `pkg-config`, linkedição e, nos alvos `run`/`clean`, execução do binário ou remoção de `build/`.
 
 ```bash
-make clean
+make check-deps
 make
+./build/sysmonitor
 ```
-
-O Makefile monta os `.asm` em ELF64, compila os arquivos C com as flags GTK 4 obtidas por `pkg-config` e faz a ligação final.
 
 ## Depuração
 
@@ -22,28 +27,4 @@ O Makefile monta os `.asm` em ELF64, compila os arquivos C com as flags GTK 4 ob
 gdb ./build/sysmonitor
 ```
 
-Pontos de parada úteis:
-
-```gdb
-break sm_read_file
-break sm_parse_u64
-break sm_collect_snapshot
-run
-```
-
-Para observar as syscalls:
-
-```bash
-strace -f -e trace=openat,read,close ./build/sysmonitor
-```
-
-## Análise de símbolos
-
-```bash
-nm -n build/sysmonitor | grep ' sm_'
-objdump -d -Mintel build/metrics.o
-```
-
-## Convenção ABI
-
-Não alterar a ordem dos argumentos públicos sem atualizar simultaneamente o header, a implementação Assembly e os testes. Funções Assembly devem preservar registradores callee-saved utilizados. Funções que retornam `double` devem retornar o valor em `XMM0`.
+Para investigar ABI, confira alinhamento da pilha e preservação de RBX/RBP/R12–R15. Para dados do kernel, compare a saída com os pseudoarquivos correspondentes em `/proc` e `/sys`.
